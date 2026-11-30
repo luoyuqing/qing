@@ -865,8 +865,16 @@ class DeviceHubClient {
   }
 
   /// 用量统计
-  static Future<Map<String, dynamic>> usage({String range = '7d'}) =>
-      getJson('/usage/summary', query: {'range': range});
+  static Future<Map<String, dynamic>> usage({
+    String range = 'today',
+    String persona = 'all',
+    bool includeAux = true,
+  }) =>
+      getJson('/usage/summary', query: {
+        'range': range,
+        'persona': persona,
+        'include_aux': includeAux ? '1' : '0',
+      });
 
   /// 定时任务执行历史
   static Future<List<Map<String, dynamic>>> routineHistory({
