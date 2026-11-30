@@ -8,8 +8,8 @@ import 'package:flutter/material.dart';
 /// Qing · 用量统计
 ///
 /// 数据来自 X2 上 hermes 各个 state.db 的 session_model_usage：
-/// 请求数 / 输入输出 / 缓存与推理 token / 成本，按模型、provider、人设、
-/// 时间桶聚合。成本是官方单价估算值，实际账单字段多数为空。
+/// 请求数、输入输出、缓存与推理 token，按模型、provider、人设、时间桶聚合。
+/// 成本估算偏差较大，页面不展示金额，只看用量与次数。
 class UsagePage extends StatefulWidget {
   const UsagePage({super.key});
 
@@ -38,7 +38,6 @@ class _UsagePageState extends State<UsagePage> {
   String _range = 'today';
   String _persona = 'all';
   bool _includeAux = true;
-  String _metric = 'calls';
   bool _loading = true;
   String? _error;
   Map<String, dynamic>? _data;
@@ -108,12 +107,6 @@ class _UsagePageState extends State<UsagePage> {
     return n.toStringAsFixed(0);
   }
 
-  String _money(double n) {
-    if (n <= 0) return '\$0';
-    if (n < 1) return '\$${n.toStringAsFixed(3)}';
-    return '\$${n.toStringAsFixed(2)}';
-  }
-
   String _personaLabel(String id) {
     if (id == 'all') return '全部人设';
     for (final p in _personas) {
@@ -122,27 +115,8 @@ class _UsagePageState extends State<UsagePage> {
     return id;
   }
 
-  String _metricLabel(String metric) {
-    switch (metric) {
-      case 'tokens':
-        return 'Tokens';
-      case 'cost':
-        return '花费';
-      default:
-        return '请求';
-    }
-  }
-
-  double _metricOf(Map<String, dynamic> b) {
-    switch (_metric) {
-      case 'cost':
-        return _num(b['cost_usd']);
-      case 'tokens':
-        return _num(b['input_tokens']) + _num(b['output_tokens']);
-      default:
-        return _num(b['calls']);
-    }
-  }
+  double _bucketTokens(Map<String, dynamic> b) =>
+      _num(b['input_tokens']) + _num(b['output_tokens']);
 
   /// 今日按小时、其余按天：只保留首/中/尾三个刻度，避免挤在一起
   String? _axisLabel(String bucket, int index, int total) {
@@ -273,7 +247,8 @@ class _UsagePageState extends State<UsagePage> {
   }
 
   Widget _buildBody(ThemeData theme, Map<String, dynamic> data) {
-    final totals = (data['totals'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final totals =
+        (data['totals'] as Map?)?.cast<String, dynamic>() ?? const {};
     final models = _asMaps(data['by_model']);
     final providers = _asMaps(data['by_provider']);
     final buckets = _asMaps(data['buckets']);
@@ -283,9 +258,12 @@ class _UsagePageState extends State<UsagePage> {
     final tout = _num(totals['output_tokens']);
     final cache = _num(totals['cache_read_tokens']);
     final reason = _num(totals['reasoning_tokens']);
-    final cost = _num(totals['cost_usd']);
-    final actual = _num(totals['actual_cost_usd']);
     final cacheRate = (tin + cache) > 0 ? (cache / (tin + cache) * 100) : 0.0;
+    final reasonRate = tout > 0 ? (reason / tout * 100) : 0.0;
+
+    final tokenSeries = [for (final b in buckets) _bucketTokens(b)];
+    final callSeries = [for (final b in buckets) _num(b['calls'])];
+    final resLabel = data['resolution'] == 'hour' ? '按小时' : '按天';
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
@@ -313,28 +291,28 @@ class _UsagePageState extends State<UsagePage> {
                 theme,
                 '缓存命中',
                 '${cacheRate.toStringAsFixed(0)}%',
-                '读 ${_tokens(cache)} · 推理 ${_tokens(reason)}',
+                '缓存读取 ${_tokens(cache)}',
               ),
             ),
             const SizedBox(width: 10),
             Expanded(
               child: _statCard(
                 theme,
-                '预估花费',
-                _money(cost),
-                actual > 0 ? '实际 ${_money(actual)}' : '实际账单未回传',
+                '推理 Tokens',
+                _tokens(reason),
+                '占输出 ${reasonRate.toStringAsFixed(0)}%',
               ),
             ),
           ],
         ),
 
-        // ---------- 趋势 ----------
+        // ---------- 用量趋势 ----------
         const SizedBox(height: 18),
         Row(
           children: [
-            const Expanded(child: QingSectionTitle('趋势')),
+            const Expanded(child: QingSectionTitle('用量趋势')),
             Text(
-              '按${data['resolution'] == 'hour' ? '小时' : '天'}',
+              resLabel,
               style: theme.textTheme.bodySmall?.copyWith(
                 fontSize: 11,
                 color: theme.colorScheme.onSurfaceVariant,
@@ -346,34 +324,27 @@ class _UsagePageState extends State<UsagePage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SizedBox(
-                height: 34,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  children: [
-                    for (final m in const ['calls', 'tokens', 'cost'])
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          label: Text(_metricLabel(m)),
-                          selected: _metric == m,
-                          visualDensity: VisualDensity.compact,
-                          onSelected: (_) => setState(() => _metric = m),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 6),
+              _chartTitle(theme, 'Tokens（输入 + 输出）'),
+              const SizedBox(height: 4),
               _trendChart(
                 theme,
                 buckets: buckets,
-                values: [for (final b in buckets) _metricOf(b)],
+                values: tokenSeries,
+                tokenAxis: true,
+              ),
+              const SizedBox(height: 16),
+              _chartTitle(theme, '请求次数'),
+              const SizedBox(height: 4),
+              _trendChart(
+                theme,
+                buckets: buckets,
+                values: callSeries,
+                tokenAxis: false,
+                height: 130,
               ),
               const SizedBox(height: 4),
               Text(
-                '数据来自本机 state.db，每 60 秒刷新；成本为估算值，'
-                '实际账单以各厂商为准。',
+                '只统计到当前时刻；数据来自本机 state.db，每 60 秒刷新。',
                 style: theme.textTheme.bodySmall?.copyWith(
                   fontSize: 10.5,
                   height: 1.5,
@@ -444,7 +415,7 @@ class _UsagePageState extends State<UsagePage> {
         ),
         const SizedBox(height: 10),
         Text(
-          '点任意一行查看该模型的成本趋势。',
+          '点任意一行查看该模型的用量与次数趋势。',
           style: theme.textTheme.bodySmall?.copyWith(
             fontSize: 10.5,
             color: theme.colorScheme.onSurfaceVariant,
@@ -455,6 +426,17 @@ class _UsagePageState extends State<UsagePage> {
   }
 
   // ---------------- 组件 ----------------
+
+  Widget _chartTitle(ThemeData theme, String text) {
+    return Text(
+      text,
+      style: theme.textTheme.bodySmall?.copyWith(
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        color: theme.colorScheme.onSurfaceVariant,
+      ),
+    );
+  }
 
   Widget _statCard(ThemeData theme, String label, String value, String sub) {
     return QingCard(
@@ -494,8 +476,8 @@ class _UsagePageState extends State<UsagePage> {
     ThemeData theme, {
     required List<Map<String, dynamic>> buckets,
     required List<double> values,
-    double height = 160,
-    bool forceCost = false,
+    required bool tokenAxis,
+    double height = 150,
   }) {
     if (values.isEmpty) {
       return SizedBox(
@@ -509,12 +491,8 @@ class _UsagePageState extends State<UsagePage> {
         ),
       );
     }
-    String axisValue(double v) {
-      final kind = forceCost ? 'cost' : _metric;
-      if (kind == 'cost') return _money(v);
-      if (kind == 'tokens') return _tokens(v);
-      return v >= 1000 ? _tokens(v) : v.toStringAsFixed(0);
-    }
+    String axisValue(double v) =>
+        tokenAxis || v >= 1000 ? _tokens(v) : v.toStringAsFixed(0);
 
     final maxV = values.reduce((a, b) => a > b ? a : b);
     final top = maxV <= 0 ? 1.0 : maxV * 1.15;
@@ -531,53 +509,54 @@ class _UsagePageState extends State<UsagePage> {
             child: Padding(
               padding: const EdgeInsets.only(bottom: 14, top: 8),
               child: LineChart(
-              LineChartData(
-                minX: 0,
-                maxX: math.max(1.0, (values.length - 1).toDouble()),
-                minY: 0,
-                maxY: top,
-                gridData: FlGridData(
-                  show: true,
-                  drawVerticalLine: false,
-                  horizontalInterval: top / 3,
-                  getDrawingHorizontalLine: (v) => FlLine(
-                    color:
-                        theme.colorScheme.outlineVariant.withValues(alpha: 0.35),
-                    strokeWidth: 0.6,
+                LineChartData(
+                  minX: 0,
+                  maxX: math.max(1.0, (values.length - 1).toDouble()),
+                  minY: 0,
+                  maxY: top,
+                  gridData: FlGridData(
+                    show: true,
+                    drawVerticalLine: false,
+                    horizontalInterval: top / 3,
+                    getDrawingHorizontalLine: (v) => FlLine(
+                      color: theme.colorScheme.outlineVariant
+                          .withValues(alpha: 0.35),
+                      strokeWidth: 0.6,
+                    ),
                   ),
+                  titlesData: const FlTitlesData(show: false),
+                  borderData: FlBorderData(show: false),
+                  lineTouchData: const LineTouchData(enabled: false),
+                  lineBarsData: [
+                    LineChartBarData(
+                      spots: spots,
+                      isCurved: true,
+                      curveSmoothness: 0.22,
+                      color: line,
+                      barWidth: 2.2,
+                      dotData: FlDotData(
+                        show: values.length <= 12,
+                        getDotPainter: (spot, pct, bar, i) =>
+                            FlDotCirclePainter(
+                          radius: 2.4,
+                          color: line,
+                          strokeWidth: 0,
+                        ),
+                      ),
+                      belowBarData: BarAreaData(
+                        show: true,
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            line.withValues(alpha: 0.26),
+                            line.withValues(alpha: 0.02),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                titlesData: const FlTitlesData(show: false),
-                borderData: FlBorderData(show: false),
-                lineTouchData: const LineTouchData(enabled: false),
-                lineBarsData: [
-                  LineChartBarData(
-                    spots: spots,
-                    isCurved: true,
-                    curveSmoothness: 0.22,
-                    color: line,
-                    barWidth: 2.2,
-                    dotData: FlDotData(
-                      show: values.length <= 12,
-                      getDotPainter: (spot, pct, bar, i) => FlDotCirclePainter(
-                        radius: 2.4,
-                        color: line,
-                        strokeWidth: 0,
-                      ),
-                    ),
-                    belowBarData: BarAreaData(
-                      show: true,
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          line.withValues(alpha: 0.26),
-                          line.withValues(alpha: 0.02),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
               ),
             ),
           ),
@@ -600,10 +579,12 @@ class _UsagePageState extends State<UsagePage> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 for (var i = 0; i < buckets.length; i++)
-                  if (_axisLabel('${buckets[i]['bucket']}', i, buckets.length) !=
+                  if (_axisLabel(
+                          '${buckets[i]['bucket']}', i, buckets.length) !=
                       null)
                     Text(
-                      _axisLabel('${buckets[i]['bucket']}', i, buckets.length)!,
+                      _axisLabel(
+                          '${buckets[i]['bucket']}', i, buckets.length)!,
                       style: theme.textTheme.bodySmall?.copyWith(
                         fontSize: 9.5,
                         color: theme.colorScheme.outline,
@@ -621,16 +602,17 @@ class _UsagePageState extends State<UsagePage> {
     ThemeData theme,
     List<Map<String, dynamic>> providers,
   ) {
-    final totalCost =
-        providers.fold<double>(0, (s, p) => s + _num(p['cost_usd']));
-    final byCost = totalCost > 0;
+    final totalTokens = providers.fold<double>(
+        0, (s, p) => s + _num(p['input_tokens']) + _num(p['output_tokens']));
+    final byTokens = totalTokens > 0;
     final items = providers
         .map((p) {
           final prov = '${p['provider'] ?? 'custom'}';
           final host = '${p['host'] ?? ''}';
+          final tokens = _num(p['input_tokens']) + _num(p['output_tokens']);
           return (
             label: host.isEmpty ? prov : '$prov · $host',
-            value: byCost ? _num(p['cost_usd']) : _num(p['calls']),
+            value: byTokens ? tokens : _num(p['calls']),
           );
         })
         .where((e) => e.value > 0)
@@ -707,7 +689,7 @@ class _UsagePageState extends State<UsagePage> {
                   ),
                 ),
               Text(
-                byCost ? '按预估花费占比' : '花费无数据，改按请求数占比',
+                byTokens ? '按 Tokens 用量占比' : '用量无数据，改按请求数占比',
                 style: theme.textTheme.bodySmall?.copyWith(
                   fontSize: 9.5,
                   color: theme.colorScheme.outline,
@@ -728,7 +710,7 @@ class _UsagePageState extends State<UsagePage> {
     final host = '${m['host'] ?? ''}';
     final provider = '${m['provider'] ?? 'custom'}';
     final cache = _num(m['cache_read_tokens']);
-    final cost = _num(m['cost_usd']);
+    final totalTokens = _num(m['input_tokens']) + _num(m['output_tokens']);
 
     return InkWell(
       borderRadius: BorderRadius.circular(8),
@@ -751,7 +733,7 @@ class _UsagePageState extends State<UsagePage> {
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  _money(cost),
+                  _tokens(totalTokens),
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontSize: 11,
                     color: theme.colorScheme.onSurfaceVariant,
@@ -813,10 +795,16 @@ class _UsagePageState extends State<UsagePage> {
     final byBucket = <String, Map<String, dynamic>>{
       for (final s in series) '${s['bucket']}': s,
     };
-    final values = [
+    final tokenValues = [
       for (final b in buckets)
-        _num((byBucket['${b['bucket']}'] ?? const {})['cost_usd']),
+        _num((byBucket['${b['bucket']}'] ?? const {})['input_tokens']) +
+            _num((byBucket['${b['bucket']}'] ?? const {})['output_tokens']),
     ];
+    final callValues = [
+      for (final b in buckets)
+        _num((byBucket['${b['bucket']}'] ?? const {})['calls']),
+    ];
+    final totalTokens = _num(m['input_tokens']) + _num(m['output_tokens']);
 
     showModalBottomSheet<void>(
       context: context,
@@ -839,19 +827,31 @@ class _UsagePageState extends State<UsagePage> {
               const SizedBox(height: 2),
               Text(
                 '$provTxt${hostTxt.isEmpty ? '' : ' · $hostTxt'} · '
-                '成本趋势（${_range == 'today' ? '按小时' : '按天'}）',
+                '${_range == 'today' ? '按小时' : '按天'}',
                 style: theme.textTheme.bodySmall?.copyWith(
                   fontSize: 11,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
               const SizedBox(height: 14),
+              _chartTitle(theme, 'Tokens（输入 + 输出）'),
+              const SizedBox(height: 4),
               _trendChart(
                 theme,
                 buckets: buckets,
-                values: values,
-                height: 170,
-                forceCost: true,
+                values: tokenValues,
+                tokenAxis: true,
+                height: 140,
+              ),
+              const SizedBox(height: 14),
+              _chartTitle(theme, '请求次数'),
+              const SizedBox(height: 4),
+              _trendChart(
+                theme,
+                buckets: buckets,
+                values: callValues,
+                tokenAxis: false,
+                height: 110,
               ),
               const SizedBox(height: 12),
               Row(
@@ -859,18 +859,19 @@ class _UsagePageState extends State<UsagePage> {
                   Expanded(
                     child: _statCard(
                       theme,
-                      '该模型花费',
-                      _money(_num(m['cost_usd'])),
-                      '${_num(m['calls']).toInt()} 次请求',
+                      '该模型 Tokens',
+                      _tokens(totalTokens),
+                      '入 ${_tokens(_num(m['input_tokens']))} · '
+                          '出 ${_tokens(_num(m['output_tokens']))}',
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: _statCard(
                       theme,
-                      '缓存读取',
-                      _tokens(_num(m['cache_read_tokens'])),
-                      '推理 ${_tokens(_num(m['reasoning_tokens']))}',
+                      '请求次数',
+                      '${_num(m['calls']).toInt()}',
+                      '缓存 ${_tokens(_num(m['cache_read_tokens']))}',
                     ),
                   ),
                 ],
