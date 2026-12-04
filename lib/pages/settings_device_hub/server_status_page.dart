@@ -346,7 +346,13 @@ class _ServerStatusPageState extends State<ServerStatusPage>
   Widget _metricGrid(ThemeData theme, Map<String, dynamic> data) {
     final cpu = (data['cpu'] as Map?) ?? const {};
     final mem = (data['mem'] as Map?) ?? const {};
-    final disks = (data['disk'] as List?) ?? const [];
+    final diskList = ((data['disk'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((e) => e.cast<String, dynamic>())
+        .toList();
+    // 服务端已按底层设备去重并标注 role；旧版没有 role 时按挂载点兜底
+    final sysDisk = _pickDisk(diskList, 'system');
+    final dataDisk = _pickDisk(diskList, 'data');
     final cards = <Widget>[
       _metricCard(
         theme,
@@ -364,15 +370,23 @@ class _ServerStatusPageState extends State<ServerStatusPage>
         pct: _asNum(mem['pct']),
         sub: '缓存 ${(_asNum(mem['cache_mb']) / 1024).toStringAsFixed(1)} GB',
       ),
-      for (final disk in disks.take(2))
+      if (sysDisk != null)
         _metricCard(
           theme,
-          label: (disk as Map)['mount'] == '/' ? '系统盘' : '数据盘',
-          value: _asNum(disk['pct']).toStringAsFixed(0),
+          label: _diskTitle('系统盘', sysDisk),
+          value: _asNum(sysDisk['pct']).toStringAsFixed(0),
           unit: '%',
-          pct: _asNum(disk['pct']),
-          sub:
-              '${_asNum(disk['used_gb']).toStringAsFixed(0)} / ${_asNum(disk['size_gb']).toStringAsFixed(0)} GB',
+          pct: _asNum(sysDisk['pct']),
+          sub: _diskSub(sysDisk),
+        ),
+      if (dataDisk != null)
+        _metricCard(
+          theme,
+          label: _diskTitle('数据盘', dataDisk),
+          value: _asNum(dataDisk['pct']).toStringAsFixed(0),
+          unit: '%',
+          pct: _asNum(dataDisk['pct']),
+          sub: _diskSub(dataDisk),
         ),
     ];
     return LayoutBuilder(builder: (context, constraints) {
@@ -385,6 +399,37 @@ class _ServerStatusPageState extends State<ServerStatusPage>
         ],
       );
     });
+  }
+
+  /// 取指定角色的盘：同一角色有多块时取容量最大的那块
+  Map<String, dynamic>? _pickDisk(
+    List<Map<String, dynamic>> disks,
+    String role,
+  ) {
+    Map<String, dynamic>? best;
+    for (final d in disks) {
+      final raw = '${d['role'] ?? ''}'.trim();
+      final effective =
+          raw.isEmpty ? ('${d['mount']}' == '/' ? 'system' : 'data') : raw;
+      if (effective != role) continue;
+      if (best == null || _asNum(d['size_gb']) > _asNum(best['size_gb'])) {
+        best = d;
+      }
+    }
+    return best;
+  }
+
+  /// 标题带介质类型，如「系统盘 · NVMe」「数据盘 · SATA」
+  String _diskTitle(String base, Map<String, dynamic> d) {
+    final bus = '${d['bus'] ?? ''}'.trim();
+    return bus.isEmpty ? base : '$base · $bus';
+  }
+
+  String _diskSub(Map<String, dynamic> d) {
+    final used = _asNum(d['used_gb']).toStringAsFixed(0);
+    final size = _asNum(d['size_gb']).toStringAsFixed(0);
+    final model = '${d['model'] ?? ''}'.trim();
+    return model.isEmpty ? '$used / $size GB' : '$used / $size GB · $model';
   }
 
   Widget _metricCard(
