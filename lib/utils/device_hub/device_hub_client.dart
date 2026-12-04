@@ -859,8 +859,10 @@ class DeviceHubClient {
   }
 
   /// 插件清单
-  static Future<List<Map<String, dynamic>>> plugins() async {
-    final data = await getJson('/agent/plugins');
+  static Future<List<Map<String, dynamic>>> plugins({
+    String persona = 'default',
+  }) async {
+    final data = await getJson('/agent/plugins', query: {'persona': persona});
     return _asMaps(data['items']);
   }
 

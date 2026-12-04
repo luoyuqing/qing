@@ -4,9 +4,13 @@ import 'package:flutter/material.dart';
 
 /// Qing · 插件与能力
 ///
-/// 只读展示：X2 上 hermes 已安装的插件与内置能力。
+/// 只读展示 X2 上 hermes 的插件：
+///  - 已安装：按人设各自扫描 `<persona home>/plugins`，三个人设互不相同；
+///  - 内置：`hermes/agent/plugins`，三个人设共用同一份。
 class PluginsPage extends StatefulWidget {
-  const PluginsPage({super.key});
+  const PluginsPage({super.key, this.initialPersona = 'default'});
+
+  final String initialPersona;
 
   @override
   State<PluginsPage> createState() => _PluginsPageState();
@@ -16,11 +20,32 @@ class _PluginsPageState extends State<PluginsPage> {
   bool _loading = true;
   String? _error;
   List<Map<String, dynamic>> _items = const [];
+  List<Map<String, dynamic>> _personas = const [];
+  late String _persona = widget.initialPersona;
 
   @override
   void initState() {
     super.initState();
+    _loadPersonas();
     _load();
+  }
+
+  Future<void> _loadPersonas() async {
+    try {
+      final rows = await DeviceHubClient.personas();
+      if (!mounted) return;
+      setState(() {
+        _personas = rows
+            .where((p) => '${p['id'] ?? ''}'.isNotEmpty)
+            .toList(growable: false);
+        if (_personas.isNotEmpty &&
+            !_personas.any((p) => '${p['id']}' == _persona)) {
+          _persona = '${_personas.first['id']}';
+        }
+      });
+    } catch (_) {
+      // 拉不到人设列表就只保留当前人设，插件本身照常展示
+    }
   }
 
   Future<void> _load() async {
@@ -29,7 +54,7 @@ class _PluginsPageState extends State<PluginsPage> {
       _error = null;
     });
     try {
-      final items = await DeviceHubClient.plugins();
+      final items = await DeviceHubClient.plugins(persona: _persona);
       if (!mounted) return;
       setState(() {
         _items = items;
@@ -44,6 +69,25 @@ class _PluginsPageState extends State<PluginsPage> {
     }
   }
 
+  String get _personaLabel {
+    for (final p in _personas) {
+      if ('${p['id']}' == _persona) {
+        final label = '${p['label'] ?? ''}'.trim();
+        if (label.isNotEmpty) return label;
+      }
+    }
+    return _persona;
+  }
+
+  void _switchPersona(String id) {
+    if (id == _persona) return;
+    setState(() {
+      _persona = id;
+      _items = const [];
+    });
+    _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -54,7 +98,59 @@ class _PluginsPageState extends State<PluginsPage> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
-        title: const Text('插件与能力')),
+        title: const Text('插件与能力'),
+        actions: [
+          // 与「记忆」页保持一致：AppBar 下拉切人设
+          if (_personas.isNotEmpty)
+            PopupMenuButton<String>(
+              tooltip: '切换人设',
+              onSelected: _switchPersona,
+              itemBuilder: (context) => [
+                for (final p in _personas)
+                  PopupMenuItem(
+                    value: '${p['id']}',
+                    child: Row(
+                      children: [
+                        Icon(
+                          '${p['id']}' == _persona
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_unchecked,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '${p['label'] ?? p['id']}',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.face_outlined, size: 18),
+                    const SizedBox(width: 6),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 110),
+                      child: Text(
+                        _personaLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelLarge,
+                      ),
+                    ),
+                    const Icon(Icons.arrow_drop_down, size: 18),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
       body: RefreshIndicator(
         onRefresh: _load,
         child: _loading
@@ -83,29 +179,40 @@ class _PluginsPageState extends State<PluginsPage> {
                 : ListView(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
                     children: [
-                      QingSectionTitle('已安装 · ${installed.length}'),
+                      QingSectionTitle(
+                        '已安装 · $_personaLabel · ${installed.length}',
+                      ),
                       if (installed.isEmpty)
                         QingCard(
-                            child: Text('没有第三方插件',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant)))
+                          child: Text(
+                            '$_personaLabel 还没有装第三方插件',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        )
                       else
                         for (final p in installed) ...[
                           _pluginCard(theme, p),
                           const SizedBox(height: 10),
                         ],
                       const SizedBox(height: 12),
-                      QingSectionTitle('内置 · ${builtin.length}'),
+                      QingSectionTitle('内置 · 三个人设共用 · ${builtin.length}'),
                       for (final p in builtin) ...[
                         _pluginCard(theme, p),
                         const SizedBox(height: 10),
                       ],
                       const SizedBox(height: 6),
-                      Text('插件只读展示。需要停用请在 X2 上操作，避免误关记忆与取数能力。',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                              fontSize: 11,
-                              height: 1.6,
-                              color: theme.colorScheme.onSurfaceVariant)),
+                      Text(
+                        '已安装插件按人设独立（X2 上各自的 plugins 目录）；'
+                        '内置能力来自 hermes 本体，三个人设共用同一份。'
+                        '插件只读展示，需要停用请在 X2 上操作，避免误关记忆与取数能力。',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontSize: 11,
+                          height: 1.6,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
                     ],
                   ),
       ),

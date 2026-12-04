@@ -295,7 +295,9 @@ class SettingsView extends StatelessWidget {
               tileColor: activeRoute.startsWith('/rooms/memory')
                   ? theme.colorScheme.surfaceContainerHigh
                   : null,
-              onTap: () => context.go('/rooms/memory'),
+              // push 而不是 go：/rooms/memory 是 /rooms 的子路由，
+              // 用 go 会替换整个栈，返回时直接落回主界面而不是设置页。
+              onTap: () => context.push('/rooms/memory'),
             ),
             ListTile(
               leading: const Icon(Icons.tune_outlined),
