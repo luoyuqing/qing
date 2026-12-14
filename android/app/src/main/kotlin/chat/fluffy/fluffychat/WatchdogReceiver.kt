@@ -27,7 +27,10 @@ class WatchdogReceiver : BroadcastReceiver() {
     companion object {
         private const val TAG = "QingliaoBgSync"
         private const val REQUEST_CODE = 0x514C4142
-        private const val INTERVAL_MS = 2 * 60 * 1000L
+        // 15 分钟：2 分钟一次会在 Doze 里强制唤醒 CPU（720 次/天），
+        // 而绝大多数时候服务都活着，这 720 次几乎全是空检。
+        // 代价：进程真的被杀后，恢复延迟从 2 分钟变为最多 15 分钟。
+        private const val INTERVAL_MS = 15 * 60 * 1000L
 
         fun schedule(context: Context, delayMs: Long = INTERVAL_MS) {
             val app = context.applicationContext

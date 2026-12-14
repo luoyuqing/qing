@@ -122,14 +122,10 @@ class BackgroundPush {
       //<GOOGLE_SERVICES>    flutterLocalNotificationsPlugin: _flutterLocalNotificationsPlugin,
       //<GOOGLE_SERVICES>  ),
       //<GOOGLE_SERVICES>);
-      if (Platform.isAndroid) {
-        await UnifiedPush.initialize(
-          onNewEndpoint: _newUpEndpoint,
-          onRegistrationFailed: (_, i) => _upUnregistered(i),
-          onUnregistered: _upUnregistered,
-          onMessage: _onUpMessage,
-        );
-      }
+      // Qing：已确认不用服务器推送（setupPush 里也跳过了 pusher 注册），
+      // UnifiedPush.initialize 会去绑定 distributor，等于为一条废弃通道
+      // 维持系统级注册，白白耗电，这里直接跳过。
+      Logs().i('[Push] UnifiedPush disabled (local sync only)');
     } catch (e, s) {
       Logs().e('Unable to initialize Flutter local notifications', e, s);
     }
