@@ -83,14 +83,18 @@ class _CandidateEditPageState extends State<CandidateEditPage> {
 
   bool get _isEdit => widget.existing != null;
 
-  bool get _canSync => !_isEdit || widget.scopes.length > 1;
+  /// 编辑时即使这条候选只存在于当前人设，也允许同步到全部人设。
+  /// 新增/编辑都开放同步开关，由用户自己决定要不要写进另外两个人设。
+  bool get _canSync => true;
 
   String get _scopeHint {
     if (!_isEdit) return '候选池按人设各存一份，建议三份保持一致';
-    if (widget.scopes.length <= 1) return '这条候选只在当前人设里';
+    if (widget.scopes.length <= 1) {
+      return '这条候选目前只在当前人设里；打开开关会把它写入全部人设';
+    }
     final names =
         widget.scopes.map((p) => widget.personaLabels[p] ?? p).join('、');
-    return '这条候选存在于 $names';
+    return '这条候选存在于 $names；打开开关会同步到全部人设';
   }
 
   /// 其他处人设与本条取值不同的字段，提醒同步会覆盖哪些差异
@@ -267,7 +271,7 @@ class _CandidateEditPageState extends State<CandidateEditPage> {
           persona: widget.persona,
           key: key,
           fields: payload,
-          scope: (_allScopes && widget.scopes.length > 1) ? 'all' : 'persona',
+          scope: _allScopes ? 'all' : 'persona',
         );
       } else {
         await DeviceHubClient.addCandidate(
@@ -590,9 +594,7 @@ class _CandidateEditPageState extends State<CandidateEditPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                              _canSync
-                                  ? (_isEdit ? '同步到 ${widget.scopes.length} 个人设' : '同步到三个人设')
-                                  : '仅当前人设',
+                              '同步到全部人设',
                               style: theme.textTheme.bodyMedium
                                   ?.copyWith(fontWeight: FontWeight.w600)),
                           const SizedBox(height: 2),
@@ -614,7 +616,7 @@ class _CandidateEditPageState extends State<CandidateEditPage> {
                   const SizedBox(height: 6),
                   Text(
                     _isEdit
-                        ? '只覆盖你改动的字段；没动的字段各人设保持原值'
+                        ? '只覆盖你改动的字段；已存在的人设保留原值，不存在的人设用当前取值创建'
                         : '会把这条候选写进全部人设，便于各人设都能一键切换',
                     style: theme.textTheme.bodySmall?.copyWith(
                         fontSize: 10.5,
