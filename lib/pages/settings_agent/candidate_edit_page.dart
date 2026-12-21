@@ -1,5 +1,6 @@
 import 'package:fluffychat/pages/settings_agent/model_picker.dart';
 import 'package:fluffychat/utils/device_hub/device_hub_client.dart';
+import 'package:fluffychat/widgets/credential_picker_sheet.dart';
 import 'package:fluffychat/widgets/qing_style.dart';
 import 'package:flutter/material.dart';
 
@@ -59,8 +60,6 @@ class _CandidateEditPageState extends State<CandidateEditPage> {
     'ultra': '极限',
   };
   List<Map<String, dynamic>> _creds = const [];
-  String _credQuery = '';
-  final TextEditingController _credSearch = TextEditingController();
 
   // 校验失败时把错误直接标在对应输入框下面，避免只弹一个被键盘遮住的
   // SnackBar，让用户以为「点保存没反应」。
@@ -70,16 +69,6 @@ class _CandidateEditPageState extends State<CandidateEditPage> {
   String? _errNewEnv;
   final ScrollController _scroll = ScrollController();
   final GlobalKey _credAnchor = GlobalKey();
-
-  /// 只把「像密钥」的变量放进快选区，避免把 SMTP_PASS 之类也塞进来。
-  /// 注意不能只认 _API_KEY / KEY：CF2_PAGES_TOKEN、comfy-token 这类会漏。
-  List<Map<String, dynamic>> get _filteredCreds {
-    final q = _credQuery.trim().toUpperCase();
-    if (q.isEmpty) return _creds;
-    return _creds
-        .where((e) => '${e['name']}'.toUpperCase().contains(q))
-        .toList(growable: false);
-  }
 
   bool get _isEdit => widget.existing != null;
 
@@ -147,22 +136,38 @@ class _CandidateEditPageState extends State<CandidateEditPage> {
     _baseUrl.dispose();
     _keyEnv.dispose();
     _newEnv.dispose();
-    _credSearch.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
   Future<void> _loadCreds() async {
     try {
-      final items = await DeviceHubClient.credentials();
+      final items = await DeviceHubClient.credentials(withRefs: true);
       if (!mounted) return;
-      setState(() => _creds = items.where((e) {
-            final n = '${e['name']}'.toUpperCase();
-            return n.contains('KEY') ||
-                n.contains('TOKEN') ||
-                n.contains('SECRET');
-          }).toList());
+      setState(() => _creds = items);
     } catch (_) {}
+  }
+
+  /// 打开共享凭据选择器，把选中的变量名写回 key_env。
+  Future<void> _pickCredential() async {
+    final current = _keyEnv.text.trim();
+    final pick = await showCredentialPicker(
+      context: context,
+      credentials: _creds,
+      current: current.isEmpty ? null : current,
+    );
+    if (pick == null || !mounted) return;
+    if (pick.kind == CredentialPickKind.selected) {
+      setState(() => _keyEnv.text = pick.name ?? '');
+    } else if (pick.kind == CredentialPickKind.newEnv) {
+      setState(() {
+        _useNewEnv = true;
+        _errNewEnv = null;
+      });
+    } else {
+      // 手动填写：滚动到凭据区，让用户填变量名
+      _revealError(cred: true);
+    }
   }
 
   Future<void> _pickModel() async {
@@ -491,57 +496,61 @@ class _CandidateEditPageState extends State<CandidateEditPage> {
                         height: 1.5, color: theme.colorScheme.onSurfaceVariant)),
                 const SizedBox(height: 10),
                 if (!_useNewEnv) ...[
-                  if (_creds.isNotEmpty) ...[
-                    if (_creds.length > 10)
-                      TextField(
-                        controller: _credSearch,
-                        onChanged: (v) => setState(() => _credQuery = v),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          hintText: '搜索凭据（共 ${_creds.length} 个）',
-                          prefixIcon: const Icon(Icons.search, size: 18),
-                          suffixIcon: _credQuery.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: '清空搜索',
-                                  icon: const Icon(Icons.close, size: 18),
-                                  onPressed: () {
-                                    _credSearch.clear();
-                                    setState(() => _credQuery = '');
-                                  },
-                                ),
-                        ),
+                  // 共享凭据选择器：页面内只显示当前值 + 更换，不再平铺几十个芯片
+                  InkWell(
+                    onTap: _pickCredential,
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                            color: theme.colorScheme.outlineVariant),
+                        borderRadius: BorderRadius.circular(10),
                       ),
-                    if (_creds.length > 10) const SizedBox(height: 8),
-                    if (_filteredCreds.isEmpty)
-                      Text(
-                        '没有匹配的凭据',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      )
-                    else
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
+                      child: Row(
                         children: [
-                          for (final c in _filteredCreds)
-                            ChoiceChip(
-                              label: Text('${c['name']}',
-                                  style: theme.textTheme.bodySmall
-                                      ?.copyWith(fontSize: 11)),
-                              selected: _keyEnv.text == '${c['name']}',
-                              onSelected: (_) =>
-                                  setState(() => _keyEnv.text = '${c['name']}'),
+                          Icon(Icons.key_outlined,
+                              size: 18, color: theme.colorScheme.primary),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('当前凭据',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                        color: theme.colorScheme.onSurfaceVariant)),
+                                const SizedBox(height: 2),
+                                Text(
+                                  _keyEnv.text.trim().isEmpty
+                                      ? '未选择'
+                                      : _keyEnv.text.trim(),
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: _keyEnv.text.trim().isEmpty
+                                        ? theme.colorScheme.onSurfaceVariant
+                                        : null,
+                                  ),
+                                ),
+                              ],
                             ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text('更换',
+                              style: theme.textTheme.labelLarge
+                                  ?.copyWith(color: theme.colorScheme.primary)),
+                          const SizedBox(width: 2),
+                          Icon(Icons.chevron_right,
+                              size: 18, color: theme.colorScheme.primary),
                         ],
                       ),
-                  ],
+                    ),
+                  ),
                   const SizedBox(height: 8),
                   TextField(
                     controller: _keyEnv,
                     decoration: const InputDecoration(
-                      labelText: '环境变量名（如 MY_API_KEY）',
+                      labelText: '环境变量名（可手动填写，如 MY_API_KEY）',
                       isDense: true,
                     ),
                   ),

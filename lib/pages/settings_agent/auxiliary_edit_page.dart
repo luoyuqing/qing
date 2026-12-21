@@ -1,4 +1,5 @@
 import 'package:fluffychat/utils/device_hub/device_hub_client.dart';
+import 'package:fluffychat/widgets/credential_picker_sheet.dart';
 import 'package:fluffychat/widgets/qing_style.dart';
 import 'package:flutter/material.dart';
 
@@ -53,12 +54,121 @@ class _AuxiliaryEditPageState extends State<AuxiliaryEditPage> {
 
   Future<void> _loadCreds() async {
     try {
-      final items = await DeviceHubClient.credentials();
+      final items = await DeviceHubClient.credentials(withRefs: true);
       if (!mounted) return;
-      setState(() => _creds = items
-          .where((e) => '${e['name']}'.contains('KEY'))
-          .toList());
+      setState(() => _creds = items);
     } catch (_) {}
+  }
+
+  /// 打开共享凭据选择器，选中的变量名写回 key_env。
+  Future<void> _pickCredential() async {
+    final current = _keyEnv.text.trim();
+    final pick = await showCredentialPicker(
+      context: context,
+      credentials: _creds,
+      current: current.isEmpty ? null : current,
+    );
+    if (pick == null || !mounted) return;
+    if (pick.kind == CredentialPickKind.selected) {
+      setState(() => _keyEnv.text = pick.name ?? '');
+    } else if (pick.kind == CredentialPickKind.newEnv) {
+      await _createEnv();
+    }
+    // manual：已有的变量名输入框就在下方，直接让用户填
+  }
+
+  /// 新建环境变量：把值写入系统级 .env，成功后把变量名填进 key_env。
+  Future<void> _createEnv() async {
+    final theme = Theme.of(context);
+    final nameCtrl = TextEditingController();
+    final valueCtrl = TextEditingController();
+    var obscure = true;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('新建环境变量'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                textCapitalization: TextCapitalization.characters,
+                decoration: const InputDecoration(
+                  labelText: '变量名（如 MY_API_KEY）',
+                  helperText: '大写字母/数字/下划线，以 _KEY / _TOKEN 等结尾',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: valueCtrl,
+                obscureText: obscure,
+                maxLines: obscure ? 1 : 3,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+                decoration: InputDecoration(
+                  labelText: '密钥值',
+                  helperText: '只写系统级 .env，不回显',
+                  isDense: true,
+                  suffixIcon: IconButton(
+                    icon: Icon(obscure
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined, size: 18),
+                    onPressed: () => setLocal(() => obscure = !obscure),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '写入 /etc/hermes/.env（root:root 600，自动备份）。',
+                style: theme.textTheme.bodySmall?.copyWith(
+                    fontSize: 10.5,
+                    height: 1.5,
+                    color: theme.colorScheme.onSurfaceVariant),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消')),
+            FilledButton(
+              onPressed: () {
+                final n = nameCtrl.text.trim().toUpperCase();
+                final v = valueCtrl.text.trim();
+                if (n.isEmpty || v.isEmpty) {
+                  _toast('变量名和值都不能为空');
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
+              child: const Text('保存')),
+          ],
+        ),
+      ),
+    );
+    if (saved != true) {
+      nameCtrl.dispose();
+      valueCtrl.dispose();
+      return;
+    }
+    final name = nameCtrl.text.trim().toUpperCase();
+    final value = valueCtrl.text.trim();
+    nameCtrl.dispose();
+    valueCtrl.dispose();
+    setState(() => _saving = true);
+    try {
+      await DeviceHubClient.setCredential(name: name, value: value);
+      if (!mounted) return;
+      setState(() => _keyEnv.text = name);
+      _toast('已新建 $name');
+    } catch (e) {
+      if (!mounted) return;
+      _toast('新建失败：$e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   void _toast(String text) {
@@ -247,27 +357,61 @@ class _AuxiliaryEditPageState extends State<AuxiliaryEditPage> {
                     style: theme.textTheme.bodySmall
                         ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                 const SizedBox(height: 6),
-                if (_creds.isNotEmpty)
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final c in _creds.take(12))
-                        ChoiceChip(
-                          label: Text('${c['name']}',
-                              style: theme.textTheme.bodySmall
-                                  ?.copyWith(fontSize: 11)),
-                          selected: _keyEnv.text == '${c['name']}',
-                          onSelected: (_) =>
-                              setState(() => _keyEnv.text = '${c['name']}'),
+                // 共享凭据选择器：页面内只显示当前值 + 更换，不再平铺芯片
+                InkWell(
+                  onTap: _pickCredential,
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      border: Border.all(
+                          color: theme.colorScheme.outlineVariant),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.key_outlined,
+                            size: 18, color: theme.colorScheme.primary),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('当前凭据',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant)),
+                              const SizedBox(height: 2),
+                              Text(
+                                _keyEnv.text.trim().isEmpty
+                                    ? '未选择'
+                                    : _keyEnv.text.trim(),
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: _keyEnv.text.trim().isEmpty
+                                      ? theme.colorScheme.onSurfaceVariant
+                                      : null,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                    ],
+                        const SizedBox(width: 8),
+                        Text('更换',
+                            style: theme.textTheme.labelLarge
+                                ?.copyWith(color: theme.colorScheme.primary)),
+                        const SizedBox(width: 2),
+                        Icon(Icons.chevron_right,
+                            size: 18, color: theme.colorScheme.primary),
+                      ],
+                    ),
                   ),
+                ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: _keyEnv,
                   decoration: const InputDecoration(
-                    labelText: '环境变量名（如 GPTLOAD_API_KEY）',
+                    labelText: '环境变量名（可手动填写，如 GPTLOAD_API_KEY）',
                     isDense: true,
                   ),
                 ),
