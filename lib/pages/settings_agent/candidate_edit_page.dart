@@ -264,8 +264,13 @@ class _CandidateEditPageState extends State<CandidateEditPage> {
           payload['new_env_value'] = _newEnv.text.trim();
         }
         if (payload.isEmpty) {
-          if (mounted) Navigator.pop(context, false);
-          return;
+          // 只切换「同步到全部人设」也属于有效改动：发出带标记的空更新，
+          // 服务端会为缺失人设按当前取值创建候选，已存在人设字段保持不变。
+          if (!_allScopes) {
+            if (mounted) Navigator.pop(context, false);
+            return;
+          }
+          payload['_sync_only'] = true;
         }
         await DeviceHubClient.updateCandidate(
           persona: widget.persona,
